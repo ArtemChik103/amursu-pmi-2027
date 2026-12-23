@@ -1,10 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { Calculator, Database, Moon, Sun } from 'lucide-react';
+import { Calculator, Database, Moon, RefreshCw, Sun } from 'lucide-react';
 import 'katex/dist/katex.min.css';
 import { EXAM_META, SUBJECT_ORDER, SUBJECTS } from './config/examConfig';
 import type { AppMode, ExamRecord, ProgressState, SubjectId, TaskItem } from './types';
-import { addExamRecord, loadProgress, recordAttempt, saveProgress, toggleBookmark } from './utils/storage';
+import {
+  addDifficultWord,
+  addExamRecord,
+  incrementDaily,
+  loadProgress,
+  recordAttempt,
+  removeDifficultWord,
+  saveProgress,
+  setTaskNote,
+  toggleBookmark,
+} from './utils/storage';
 import { OverviewView } from './components/OverviewView';
+import { TodayView } from './components/TodayView';
 import { PracticeView } from './components/PracticeView';
 import { GeneratorView } from './generators/GeneratorView';
 import { ExamSimulator } from './components/ExamSimulator';
@@ -15,6 +26,7 @@ import { DataModal } from './components/DataModal';
 
 const MODES: { id: AppMode; label: string }[] = [
   { id: 'overview', label: 'Обзор' },
+  { id: 'today', label: 'Сегодня' },
   { id: 'practice', label: 'Тренажёр' },
   { id: 'generator', label: 'Генератор' },
   { id: 'exam', label: 'Экзамен' },
@@ -40,10 +52,12 @@ export function App() {
   const [mode, setMode] = useState<AppMode>('overview');
   const [practiceTopic, setPracticeTopic] = useState<string>('all');
   const [practiceKey, setPracticeKey] = useState(0);
+  const [autoMiniExam, setAutoMiniExam] = useState(false);
   const [progress, setProgress] = useState<ProgressState>(() => loadProgress());
   const [calcOpen, setCalcOpen] = useState(false);
   const [dataOpen, setDataOpen] = useState(false);
   const [isDark, setIsDark] = useState<boolean>(() => getInitialRenderedDark());
+  const [updateReg, setUpdateReg] = useState<ServiceWorkerRegistration | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   useEffect(() => {
@@ -54,7 +68,6 @@ export function App() {
     document.title = `${SUBJECTS[subject].shortName} — ${MODES.find((m) => m.id === mode)?.label} | АмГУ ПМИ 2027`;
   }, [subject, mode]);
 
-  // Sync color-scheme override across tabs per Modern Web Guidance
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key !== 'color-scheme') return;
@@ -62,9 +75,26 @@ export function App() {
       if (meta) meta.setAttribute('content', e.newValue === 'dark' || e.newValue === 'light' ? e.newValue : 'light dark');
       setIsDark(getInitialRenderedDark());
     };
+    const onUpdate = (e: Event) => {
+      const custom = e as CustomEvent<ServiceWorkerRegistration>;
+      setUpdateReg(custom.detail ?? null);
+    };
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+    window.addEventListener('pwa-update-available', onUpdate);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('pwa-update-available', onUpdate);
+    };
   }, []);
+
+  const applyUpdate = () => {
+    if (updateReg?.waiting) {
+      updateReg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      navigator.serviceWorker?.addEventListener('controllerchange', () => window.location.reload(), { once: true });
+    } else {
+      window.location.reload();
+    }
+  };
 
   const toggleTheme = () => {
     const sysDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -97,6 +127,12 @@ export function App() {
     tabRefs.current[nextMode]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
 
+  const startMiniExam = (targetSubject: SubjectId) => {
+    setSubject(targetSubject);
+    setAutoMiniExam(true);
+    navigate('exam');
+  };
+
   const handleTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
     let nextIdx = -1;
     if (e.key === 'ArrowRight') nextIdx = (idx + 1) % MODES.length;
@@ -115,8 +151,16 @@ export function App() {
     setProgress((prev) => recordAttempt(prev, { taskId, subject, topicId, correct, userAnswer }));
   };
 
+  const handleRecordAny = (taskId: string, subj: SubjectId, topicId: string, correct: boolean, userAnswer: string) => {
+    setProgress((prev) => recordAttempt(prev, { taskId, subject: subj, topicId, correct, userAnswer }));
+  };
+
   const handleToggleBookmark = (taskId: string) => {
     setProgress((prev) => toggleBookmark(prev, taskId));
+  };
+
+  const handleSetNote = (taskId: string, note: string) => {
+    setProgress((prev) => setTaskNote(prev, taskId, note));
   };
 
   const handleFinishExam = (
@@ -124,7 +168,7 @@ export function App() {
     taskResults: { task: TaskItem; correct: boolean; userAnswer: string }[]
   ) => {
     setProgress((prev) => {
-      let next = addExamRecord(prev, record);
+      let next = record.id.startsWith('mini-ignore-') ? prev : addExamRecord(prev, record);
       for (const r of taskResults) {
         next = recordAttempt(next, {
           taskId: r.task.id,
@@ -171,20 +215,26 @@ export function App() {
   };
 
   const handleRateCard = (cardId: string, known: boolean) => {
-    setProgress((prev) => ({
-      ...prev,
-      flashcardStats: {
-        ...prev.flashcardStats,
-        [cardId]: {
-          known,
-          seen: (prev.flashcardStats[cardId]?.seen ?? 0) + 1,
-          updatedAt: Date.now(),
+    setProgress((prev) =>
+      incrementDaily(
+        {
+          ...prev,
+          flashcardStats: {
+            ...prev.flashcardStats,
+            [cardId]: {
+              known,
+              seen: (prev.flashcardStats[cardId]?.seen ?? 0) + 1,
+              updatedAt: Date.now(),
+            },
+          },
         },
-      },
-    }));
+        'cards'
+      )
+    );
   };
 
   const mistakesTotal = Object.values(progress.attempts).filter((a) => !a.correct && a.subject === subject).length;
+  const dueTotal = Object.values(progress.attempts).filter((a) => !a.correct || a.nextReviewAt <= Date.now()).length;
 
   return (
     <div data-subject={subject} className="min-h-screen bg-canvas text-ink">
@@ -209,7 +259,6 @@ export function App() {
               </span>
             </button>
 
-            {/* Subject switcher */}
             <nav aria-label="Предметы" className="flex shrink-0 items-center gap-0.5 rounded-lg bg-subtle p-1 sm:gap-1">
               {SUBJECT_ORDER.map((sid) => {
                 const active = sid === subject;
@@ -239,7 +288,6 @@ export function App() {
             </nav>
           </div>
 
-          {/* Utility buttons */}
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
@@ -256,7 +304,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setDataOpen(true)}
-              aria-label="Экспорт и импорт прогресса JSON"
+              aria-label="Экспорт, синхронизация и сброс прогресса"
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface text-ink hover:bg-subtle"
             >
               <Database className="h-4 w-4" aria-hidden="true" />
@@ -272,7 +320,7 @@ export function App() {
           </div>
         </div>
 
-        {/* Mode tab bar (single row scrollable, accessible keyboard nav) */}
+        {/* Mode tab bar */}
         <div className="border-t border-line bg-surface">
           <div
             role="tablist"
@@ -294,7 +342,7 @@ export function App() {
                   tabIndex={selected ? 0 : -1}
                   onClick={() => navigate(m.id)}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold transition-colors ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 px-3 py-2.5 text-sm font-semibold transition-colors sm:px-3.5 ${
                     selected ? 'text-accent' : 'text-muted hover:text-ink'
                   }`}
                 >
@@ -302,6 +350,11 @@ export function App() {
                   {m.id === 'mistakes' && mistakesTotal > 0 && (
                     <span className="tnum rounded-full bg-[var(--bad-soft)] px-1.5 py-0.5 text-[11px] font-bold leading-none text-[var(--bad)]">
                       {mistakesTotal}
+                    </span>
+                  )}
+                  {m.id === 'today' && dueTotal > 0 && (
+                    <span className="tnum rounded-full bg-accent-soft px-1.5 py-0.5 text-[11px] font-bold leading-none text-accent">
+                      {dueTotal}
                     </span>
                   )}
                 </button>
@@ -319,6 +372,21 @@ export function App() {
               progress={progress}
               onSelectSubject={(s) => setSubject(s)}
               onNavigate={navigate}
+              onStartMiniExam={startMiniExam}
+            />
+          )}
+          {mode === 'today' && (
+            <TodayView
+              progress={progress}
+              onUpdateProgress={setProgress}
+              onRecord={handleRecordAny}
+              onToggleBookmark={handleToggleBookmark}
+              onSetNote={handleSetNote}
+              onStartMiniExam={startMiniExam}
+              onNavigate={(m, s) => {
+                if (s) setSubject(s);
+                navigate(m);
+              }}
             />
           )}
           {mode === 'practice' && (
@@ -329,6 +397,7 @@ export function App() {
               progress={progress}
               onRecord={handleRecord}
               onToggleBookmark={handleToggleBookmark}
+              onSetNote={handleSetNote}
             />
           )}
           {mode === 'mistakes' && (
@@ -338,6 +407,7 @@ export function App() {
               progress={progress}
               onRecord={handleRecord}
               onToggleBookmark={handleToggleBookmark}
+              onSetNote={handleSetNote}
               onlyMistakes
             />
           )}
@@ -348,12 +418,22 @@ export function App() {
             <ExamSimulator
               key={`ex-${subject}`}
               subject={subject}
+              progress={progress}
+              autoStartMini={autoMiniExam}
+              onAutoMiniConsumed={() => setAutoMiniExam(false)}
               onFinishExam={handleFinishExam}
               onUpdateExam={handleUpdateExam}
             />
           )}
           {mode === 'flashcards' && (
-            <FlashcardsView key={`fc-${subject}`} subject={subject} progress={progress} onRateCard={handleRateCard} />
+            <FlashcardsView
+              key={`fc-${subject}`}
+              subject={subject}
+              progress={progress}
+              onRateCard={handleRateCard}
+              onAddWord={(w) => setProgress((p) => addDifficultWord(p, w))}
+              onRemoveWord={(w) => setProgress((p) => removeDifficultWord(p, w))}
+            />
           )}
           {mode === 'reference' && <ReferenceView />}
         </div>
@@ -362,6 +442,24 @@ export function App() {
       <footer className="no-print mt-10 border-t border-line py-4 text-center text-xs text-muted">
         База 2026/2027 (ориентир на поступление {EXAM_META.campaignYear}). Актуальные правила АмГУ перепроверить после 20.01.2027.
       </footer>
+
+      {updateReg && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="no-print fixed bottom-4 left-4 z-40 flex items-center gap-3 rounded-xl border border-accent bg-surface px-4 py-2.5 text-xs font-semibold text-ink shadow-xl"
+        >
+          <span>Доступно обновление тренажёра</span>
+          <button
+            type="button"
+            onClick={applyUpdate}
+            className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-white"
+          >
+            <RefreshCw className="h-3 w-3" aria-hidden="true" />
+            Обновить
+          </button>
+        </div>
+      )}
 
       <SimpleCalculator open={calcOpen} onClose={() => setCalcOpen(false)} />
       <DataModal

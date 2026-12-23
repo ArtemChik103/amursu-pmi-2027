@@ -6,14 +6,18 @@ import { SUBJECTS } from '../config/examConfig';
 import type { ProgressState, SubjectId, TaskItem } from '../types';
 import { MathText } from './MathText';
 import { TaskCard } from './TaskCard';
+import { TrigCircle } from './TrigCircle';
+import { RussianBlitz } from './RussianBlitz';
 
 interface FlashcardsViewProps {
   subject: SubjectId;
   progress: ProgressState;
   onRateCard: (cardId: string, known: boolean) => void;
+  onAddWord: (word: string) => void;
+  onRemoveWord: (word: string) => void;
 }
 
-export function FlashcardsView({ subject, progress, onRateCard }: FlashcardsViewProps) {
+export function FlashcardsView({ subject, progress, onRateCard, onAddWord, onRemoveWord }: FlashcardsViewProps) {
   const allCards = useMemo(() => FLASHCARDS.filter((c) => c.subject === subject), [subject]);
   const categories = useMemo(
     () => Array.from(new Set(allCards.map((c) => c.category))),
@@ -104,7 +108,6 @@ export function FlashcardsView({ subject, progress, onRateCard }: FlashcardsView
                 flipped ? 'is-flipped' : ''
               }`}
             >
-              {/* Front face */}
               <div className="flip-face flex min-h-[240px] w-full flex-col justify-between rounded-xl border border-line bg-surface p-6">
                 <div className="flex items-center justify-between text-xs">
                   <span className="rounded bg-accent-soft px-2 py-0.5 font-semibold text-accent">
@@ -123,7 +126,6 @@ export function FlashcardsView({ subject, progress, onRateCard }: FlashcardsView
                 </div>
               </div>
 
-              {/* Back face */}
               <div className="flip-face flip-back absolute inset-0 flex min-h-[240px] w-full flex-col justify-between rounded-xl border border-accent bg-accent-soft p-6">
                 <div className="text-xs font-semibold text-accent">{current.category} · ответ</div>
                 <div className="my-3 text-center text-base leading-relaxed text-ink">
@@ -160,7 +162,9 @@ export function FlashcardsView({ subject, progress, onRateCard }: FlashcardsView
         </div>
       )}
 
-      {/* Extra interactive drill for Physics: Left-hand rule */}
+      {/* Subject-specific interactive drills */}
+      {subject === 'math' && <TrigCircle />}
+
       {subject === 'physics' && (
         <section className="rounded-xl border border-line bg-surface p-4 sm:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -179,8 +183,16 @@ export function FlashcardsView({ subject, progress, onRateCard }: FlashcardsView
               {handDrill ? 'Новая ситуация' : 'Запустить тренажёр'}
             </button>
           </div>
-          {handDrill && <TaskCard task={handDrill} />}
+          {handDrill && <TaskCard task={handDrill} enableHotkeys />}
         </section>
+      )}
+
+      {subject === 'russian' && (
+        <RussianBlitz
+          difficultWords={progress.difficultWords ?? []}
+          onAddWord={onAddWord}
+          onRemoveWord={onRemoveWord}
+        />
       )}
     </div>
   );

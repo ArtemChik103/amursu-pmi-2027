@@ -1,5 +1,6 @@
 import { Calendar, MapPin, Phone, ShieldAlert } from 'lucide-react';
 import { EXAM_META, SUBJECT_ORDER, SUBJECTS } from '../config/examConfig';
+import { TrigCircle } from './TrigCircle';
 
 export function ReferenceView() {
   return (
@@ -93,6 +94,16 @@ export function ReferenceView() {
           );
         })}
       </section>
+
+      {/* Interactive trig circle quick reference */}
+      <details className="rounded-xl border border-line bg-surface p-4">
+        <summary className="cursor-pointer text-sm font-bold text-ink">
+          Интерактивная тригонометрическая окружность (открыть шпаргалку)
+        </summary>
+        <div className="mt-3">
+          <TrigCircle />
+        </div>
+      </details>
 
       {/* Baseline 2026 schedule + contacts */}
       <div className="grid gap-4 md:grid-cols-2">

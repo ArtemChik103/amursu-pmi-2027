@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Eye,
   Lightbulb,
+  StickyNote,
   XCircle,
 } from 'lucide-react';
 import type { TaskAttempt, TaskItem } from '../types';
@@ -19,6 +20,8 @@ interface TaskCardProps {
   attempt?: TaskAttempt;
   bookmarked?: boolean;
   onToggleBookmark?: (taskId: string) => void;
+  note?: string;
+  onNoteChange?: (note: string) => void;
   onResult?: (correct: boolean, userAnswer: string) => void;
   /** Exam mode: hide hints/solutions, store selection without immediate grading */
   examMode?: boolean;
@@ -28,6 +31,7 @@ interface TaskCardProps {
   reviewMode?: boolean;
   shuffleOptions?: boolean;
   hideHints?: boolean;
+  enableHotkeys?: boolean;
 }
 
 export function TaskCard({
@@ -36,6 +40,8 @@ export function TaskCard({
   attempt,
   bookmarked = false,
   onToggleBookmark,
+  note = '',
+  onNoteChange,
   onResult,
   examMode = false,
   examValue = '',
@@ -43,12 +49,14 @@ export function TaskCard({
   reviewMode = false,
   shuffleOptions = false,
   hideHints = false,
+  enableHotkeys = false,
 }: TaskCardProps) {
   const [inputVal, setInputVal] = useState(examMode ? examValue : '');
   const [checked, setChecked] = useState<boolean | null>(null);
   const [showHint, setShowHint] = useState(false);
   const [showTrap, setShowTrap] = useState(false);
   const [showSol, setShowSol] = useState(reviewMode);
+  const [showNote, setShowNote] = useState(false);
   const [optionOrder, setOptionOrder] = useState<number[]>([]);
 
   useEffect(() => {
@@ -84,6 +92,46 @@ export function TaskCard({
     setChecked(ok);
     onResult?.(ok, currentVal);
   };
+
+  // Optional keyboard shortcuts: 1-4 select MCQ, H hint, S solution, Enter check
+  useEffect(() => {
+    if (!enableHotkeys || reviewMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      if (document.querySelector('dialog[open]')) return;
+
+      if (['1', '2', '3', '4'].includes(e.key) && task.options && task.options.length >= Number(e.key)) {
+        const order = optionOrder.length ? optionOrder : task.options.map((_, i) => i);
+        const origIdx = order[Number(e.key) - 1];
+        if (origIdx !== undefined) {
+          e.preventDefault();
+          const val = String(origIdx + 1);
+          if (examMode) onExamChange?.(val);
+          else setInputVal(val);
+        }
+        return;
+      }
+      if (!examMode) {
+        if ((e.key === 'h' || e.key === 'H' || e.key === 'р' || e.key === 'Р') && !hideHints && task.hint) {
+          e.preventDefault();
+          setShowHint((v) => !v);
+        } else if ((e.key === 's' || e.key === 'S' || e.key === 'ы' || e.key === 'Ы')) {
+          e.preventDefault();
+          setShowSol((v) => !v);
+        } else if (e.key === 'Enter' && task.kind !== 'extended' && currentVal.trim()) {
+          e.preventDefault();
+          const ok = checkTaskAnswer(task, currentVal);
+          setChecked(ok);
+          onResult?.(ok, currentVal);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [enableHotkeys, reviewMode, examMode, hideHints, task, optionOrder, currentVal, onExamChange, onResult]);
 
   const handleSelfGrade = (ok: boolean) => {
     setChecked(ok);
@@ -154,21 +202,39 @@ export function TaskCard({
           )}
         </div>
 
-        {onToggleBookmark && (
-          <button
-            type="button"
-            onClick={() => onToggleBookmark(task.id)}
-            aria-pressed={bookmarked}
-            aria-label={bookmarked ? 'Убрать из закладок' : 'Добавить в закладки'}
-            className={`inline-flex h-8 w-8 items-center justify-center rounded-md border transition-colors ${
-              bookmarked
-                ? 'border-accent bg-accent-soft text-accent'
-                : 'border-line text-muted hover:bg-subtle hover:text-ink'
-            }`}
-          >
-            <Bookmark className="h-4 w-4" fill={bookmarked ? 'currentColor' : 'none'} aria-hidden="true" />
-          </button>
-        )}
+        <div className="flex items-center gap-1.5">
+          {onNoteChange && !examMode && (
+            <button
+              type="button"
+              onClick={() => setShowNote((v) => !v)}
+              aria-expanded={showNote}
+              aria-label="Личная заметка к задаче"
+              className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 text-xs font-semibold transition-colors ${
+                note.trim() || showNote
+                  ? 'border-accent bg-accent-soft text-accent'
+                  : 'border-line text-muted hover:bg-subtle hover:text-ink'
+              }`}
+            >
+              <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Заметка</span>
+            </button>
+          )}
+          {onToggleBookmark && (
+            <button
+              type="button"
+              onClick={() => onToggleBookmark(task.id)}
+              aria-pressed={bookmarked}
+              aria-label={bookmarked ? 'Убрать из закладок' : 'Добавить в закладки'}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-md border transition-colors ${
+                bookmarked
+                  ? 'border-accent bg-accent-soft text-accent'
+                  : 'border-line text-muted hover:bg-subtle hover:text-ink'
+              }`}
+            >
+              <Bookmark className="h-4 w-4" fill={bookmarked ? 'currentColor' : 'none'} aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Problem statement */}
@@ -361,6 +427,23 @@ export function TaskCard({
               </span>
             </>
           )}
+        </div>
+      )}
+
+      {/* Personal note panel */}
+      {onNoteChange && !examMode && showNote && (
+        <div className="mt-3 rounded-lg border border-line bg-canvas p-3">
+          <label htmlFor={`note-${task.id}`} className="mb-1 block text-xs font-semibold text-muted">
+            Личная заметка (сохраняется автоматически в этом браузере)
+          </label>
+          <textarea
+            id={`note-${task.id}`}
+            rows={2}
+            value={note}
+            onChange={(e) => onNoteChange(e.target.value)}
+            placeholder="Например: забыл перевести см в м; повторить формулу двойного угла..."
+            className="w-full rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs text-ink focus:border-accent"
+          />
         </div>
       )}
 

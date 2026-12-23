@@ -395,4 +395,241 @@ export const PHYSICS_GENERATORS: GeneratorSpec[] = [
       };
     },
   },
+  {
+    id: 'p-pv-graph',
+    label: 'График p(V): работа газа (SVG)',
+    topicId: 'mkt',
+    generate(rng = Math.random) {
+      // Trapezoid or rectangle on p(V) diagram: V in m^3 (0.01..0.06), p in kPa (100..400)
+      const isTrap = rng() < 0.6;
+      const v1 = randInt(1, 3, rng); // * 0.01 m^3
+      const v2 = v1 + randInt(2, 4, rng); // * 0.01 m^3
+      const p1 = randInt(1, 3, rng) * 100; // kPa
+      const p2 = isTrap ? p1 + randInt(1, 2, rng) * 100 : p1;
+      const dv = (v2 - v1) * 0.01;
+      const workKJ = Math.round(((p1 + p2) / 2) * dv * 100) / 100;
+
+      const x1 = 56 + (v1 / 8) * 190;
+      const x2 = 56 + (v2 / 8) * 190;
+      const y1 = 136 - (p1 / 520) * 112;
+      const y2 = 136 - (p2 / 520) * 112;
+
+      const svg = `<svg viewBox="0 0 280 166" width="280" height="166" xmlns="http://www.w3.org/2000/svg">
+        <rect width="280" height="166" fill="#ffffff"/>
+        <polygon points="${x1.toFixed(1)},136 ${x1.toFixed(1)},${y1.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)} ${x2.toFixed(1)},136" fill="#ccfbf1" opacity="0.7"/>
+        <line x1="48" y1="136" x2="262" y2="136" stroke="#334155" stroke-width="1.5"/>
+        <polygon points="262,136 255,132 255,140" fill="#334155"/>
+        <line x1="56" y1="142" x2="56" y2="12" stroke="#334155" stroke-width="1.5"/>
+        <polygon points="56,12 52,19 60,19" fill="#334155"/>
+        <line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#0f766e" stroke-width="2.6"/>
+        <line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x1.toFixed(1)}" y2="136" stroke="#64748b" stroke-dasharray="3,3"/>
+        <line x1="${x2.toFixed(1)}" y1="${y2.toFixed(1)}" x2="${x2.toFixed(1)}" y2="136" stroke="#64748b" stroke-dasharray="3,3"/>
+        <line x1="56" y1="${y1.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="#64748b" stroke-dasharray="3,3"/>
+        ${isTrap ? `<line x1="56" y1="${y2.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#64748b" stroke-dasharray="3,3"/>` : ''}
+        <circle cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="3.4" fill="#dc2626"/>
+        <circle cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="3.4" fill="#dc2626"/>
+        <text x="50" y="14" font-size="8.5" text-anchor="end" font-weight="bold" fill="#0f172a">p, кПа</text>
+        <text x="260" y="152" font-size="8.5" text-anchor="end" font-weight="bold" fill="#0f172a">V, 10⁻² м³</text>
+        <text x="${x1.toFixed(1)}" y="150" font-size="8.5" text-anchor="middle" fill="#475569">${v1}</text>
+        <text x="${x2.toFixed(1)}" y="150" font-size="8.5" text-anchor="middle" fill="#475569">${v2}</text>
+        <text x="50" y="${(y1 + 3).toFixed(1)}" font-size="8.5" text-anchor="end" fill="#475569">${p1}</text>
+        ${isTrap ? `<text x="50" y="${(y2 + 3).toFixed(1)}" font-size="8.5" text-anchor="end" fill="#475569">${p2}</text>` : ''}
+      </svg>`;
+
+      return {
+        id: uid('gen-ppv', rng),
+        num: 0,
+        subject: 'physics',
+        topicId: 'mkt',
+        diff: 'mid',
+        diffLabel: 'Генератор',
+        kind: 'input',
+        unitHint: 'кДж',
+        source: 'generated',
+        text: String.raw`По графику $p(V)$ найдите работу, совершённую газом при расширении от $V_1 = ${fmt(v1 * 0.01)}\text{ м}^3$ до $V_2 = ${fmt(v2 * 0.01)}\text{ м}^3$ (ответ в **кДж**).`,
+        svgCond: svg,
+        svgCondCap: 'Диаграмма p(V) — площадь под графиком равна работе',
+        answer: fmt(workKJ),
+        accept: acceptOf(workKJ),
+        numericAnswer: workKJ,
+        tolerance: 0.05,
+        answerDisplay: fmt(workKJ),
+        hint: String.raw`Работа газа численно равна площади фигуры под графиком $p(V)$. Учти приставку кПа ($\cdot 10^3$ Па) — сразу получаются кДж!`,
+        solSteps: [
+          isTrap
+            ? String.raw`Площадь трапеции: $A = \dfrac{${p1} + ${p2}}{2} \cdot (${fmt(v2 * 0.01)} - ${fmt(v1 * 0.01)}) = ${fmt(workKJ)}\text{ кДж}$.`
+            : String.raw`Изобарное расширение (прямоугольник): $A = ${p1} \cdot (${fmt(v2 * 0.01)} - ${fmt(v1 * 0.01)}) = ${fmt(workKJ)}\text{ кДж}$.`,
+        ],
+      };
+    },
+  },
+  {
+    id: 'p-match-gen',
+    label: 'Соответствие (3 цифры)',
+    topicId: 'qnt',
+    generate(rng = Math.random) {
+      const pools: { title: string; pairs: [string, string][]; extra: string }[] = [
+        {
+          title: 'величиной и её единицей СИ',
+          pairs: [
+            ['Индукция магнитного поля', 'Тесла (Тл)'],
+            ['Электроёмкость', 'Фарад (Ф)'],
+            ['Индуктивность', 'Генри (Гн)'],
+            ['Магнитный поток', 'Вебер (Вб)'],
+            ['Напряжённость поля', 'В/м'],
+            ['Оптическая сила', 'диоптрия (дптр)'],
+          ],
+          extra: 'Ватт (Вт)',
+        },
+        {
+          title: 'величиной и её формулой',
+          pairs: [
+            ['Кинетическая энергия', '$mv^2/2$'],
+            ['Импульс тела', '$mv$'],
+            ['Импульс силы', '$Ft$'],
+            ['Мощность тока', '$UI$'],
+            ['Давление жидкости', '$\\rho g h$'],
+            ['Энергия фотона', '$h\\nu$'],
+          ],
+          extra: '$qU$',
+        },
+        {
+          title: 'физической величиной и прибором',
+          pairs: [
+            ['Атмосферное давление', 'Барометр'],
+            ['Сила тока', 'Амперметр'],
+            ['Напряжение', 'Вольтметр'],
+            ['Объём жидкости', 'Мензурка'],
+            ['Сила (тяжести/упругости)', 'Динамометр'],
+            ['Влажность воздуха', 'Гигрометр'],
+          ],
+          extra: 'Спидометр',
+        },
+      ];
+      const pool = pools[randInt(0, pools.length - 1, rng)];
+      const shuffled = [...pool.pairs];
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      }
+      const chosen = shuffled.slice(0, 3);
+      const choices = [...chosen.map((p) => p[1]), pool.extra];
+      for (let i = choices.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [choices[i], choices[j]] = [choices[j], choices[i]];
+      }
+      const code = chosen.map((p) => String(choices.indexOf(p[1]) + 1)).join('');
+      return {
+        id: uid('gen-pmatch', rng),
+        num: 0,
+        subject: 'physics',
+        topicId: 'qnt',
+        diff: 'mid',
+        diffLabel: 'Генератор',
+        kind: 'match',
+        source: 'generated',
+        text: String.raw`Установите соответствие между ${pool.title} (введите 3 цифры без пробелов для А, Б, В):
+**А)** ${chosen[0][0]}  **Б)** ${chosen[1][0]}  **В)** ${chosen[2][0]}
+*Варианты:* 1) ${choices[0]}  2) ${choices[1]}  3) ${choices[2]}  4) ${choices[3]}`,
+        answer: code,
+        accept: [code],
+        answerDisplay: code,
+        solSteps: [
+          String.raw`А) ${chosen[0][0]} → ${choices.indexOf(chosen[0][1]) + 1} (${chosen[0][1]}).`,
+          String.raw`Б) ${chosen[1][0]} → ${choices.indexOf(chosen[1][1]) + 1} (${chosen[1][1]}).`,
+          String.raw`В) ${chosen[2][0]} → ${choices.indexOf(chosen[2][1]) + 1} (${chosen[2][1]}).`,
+        ],
+      };
+    },
+  },
+  {
+    id: 'p-si-prefixes',
+    label: 'Приставки СИ и см² / см³',
+    topicId: 'kin',
+    generate(rng = Math.random) {
+      const cases = [
+        () => {
+          const val = randInt(2, 9, rng) * 100;
+          const ans = val / 1e6;
+          return {
+            text: String.raw`Переведите $${val}\text{ см}^3$ в **м³**. (Введите число, например \`0,0005\`, или в степени — \`5e-4\`).`,
+            ans,
+            hint: String.raw`$1\text{ см} = 10^{-2}\text{ м} \Rightarrow 1\text{ см}^3 = 10^{-6}\text{ м}^3$.`,
+            sol: String.raw`$${val} \cdot 10^{-6} = ${ans.toExponential(1).replace('.', ',')}\text{ м}^3$.`,
+            disp: String(ans).replace('.', ','),
+            unit: 'м³',
+          };
+        },
+        () => {
+          const val = randInt(2, 9, rng) * 10;
+          const ans = val / 10000;
+          return {
+            text: String.raw`Переведите площадь $${val}\text{ см}^2$ в **м²**.`,
+            ans,
+            hint: String.raw`$1\text{ см}^2 = (10^{-2}\text{ м})^2 = 10^{-4}\text{ м}^2$.`,
+            sol: String.raw`$${val} \cdot 10^{-4} = ${String(ans).replace('.', ',')}\text{ м}^2$.`,
+            disp: String(ans).replace('.', ','),
+            unit: 'м²',
+          };
+        },
+        () => {
+          const val = randInt(2, 9, rng) * 100;
+          const ans = val / 1000;
+          return {
+            text: String.raw`Выразите заряд $${val}\text{ мкКл}$ в **мКл**.`,
+            ans,
+            hint: String.raw`мк ($10^{-6}$) меньше м ($10^{-3}$) в $1000$ раз.`,
+            sol: String.raw`$${val}\text{ мкКл} = ${val}/1000 = ${fmt(ans)}\text{ мКл}$.`,
+            disp: fmt(ans),
+            unit: 'мКл',
+          };
+        },
+        () => {
+          const val = randInt(2, 15, rng) * 10;
+          const ans = val / 1000;
+          return {
+            text: String.raw`Выразите объём $${val}\text{ л}$ в **м³**.`,
+            ans,
+            hint: String.raw`$1\text{ л} = 1\text{ дм}^3 = 10^{-3}\text{ м}^3$.`,
+            sol: String.raw`$${val} / 1000 = ${fmt(ans)}\text{ м}^3$.`,
+            disp: fmt(ans),
+            unit: 'м³',
+          };
+        },
+        () => {
+          const val = randInt(2, 8, rng);
+          const ans = val * 1000;
+          return {
+            text: String.raw`Выразите частоту $${val}\text{ МГц}$ в **кГц**.`,
+            ans,
+            hint: String.raw`М ($10^6$) больше к ($10^3$) в $1000$ раз.`,
+            sol: String.raw`$${val}\text{ МГц} = ${val}\cdot 1000 = ${ans}\text{ кГц}$.`,
+            disp: String(ans),
+            unit: 'кГц',
+          };
+        },
+      ];
+      const item = cases[randInt(0, cases.length - 1, rng)]();
+      const s = String(item.ans);
+      return {
+        id: uid('gen-psi', rng),
+        num: 0,
+        subject: 'physics',
+        topicId: 'kin',
+        diff: 'base',
+        diffLabel: 'Генератор',
+        kind: 'input',
+        unitHint: item.unit,
+        source: 'generated',
+        text: item.text,
+        answer: s.replace('.', ','),
+        accept: Array.from(new Set([s, s.replace('.', ','), item.ans.toExponential(), item.ans.toExponential(1)])),
+        numericAnswer: item.ans,
+        tolerance: Math.max(1e-7, Math.abs(item.ans) * 0.01),
+        answerDisplay: item.disp,
+        hint: item.hint,
+        solSteps: [item.sol],
+      };
+    },
+  },
 ];

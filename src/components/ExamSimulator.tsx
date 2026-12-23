@@ -1,24 +1,66 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Clock, Pause, Play, Printer, RotateCcw, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, Pause, Play, Printer, RotateCcw, XCircle, Zap } from 'lucide-react';
 import { convertMathPrimaryToTest, getMathTaskPoints, SUBJECTS } from '../config/examConfig';
-import { buildExamVariant } from '../data';
+import { buildExamVariant, TASKS_BY_SUBJECT } from '../data';
 import { checkTaskAnswer, formatDuration } from '../utils/answerCheck';
-import type { ExamRecord, SubjectId, TaskItem } from '../types';
+import type { ExamRecord, ProgressState, SubjectId, TaskItem } from '../types';
 import { TaskCard } from './TaskCard';
 import { MathText } from './MathText';
 import { SvgDiagram } from './SvgDiagram';
 
 interface ExamSimulatorProps {
   subject: SubjectId;
+  progress: ProgressState;
+  autoStartMini?: boolean;
+  onAutoMiniConsumed?: () => void;
   onFinishExam: (record: ExamRecord, taskResults: { task: TaskItem; correct: boolean; userAnswer: string }[]) => void;
   onUpdateExam?: (record: ExamRecord, taskResults: { task: TaskItem; correct: boolean; userAnswer: string }[]) => void;
 }
 
 type ExamPhase = 'intro' | 'running' | 'review';
+type ExamKind = 'full' | 'mini';
 
-export function ExamSimulator({ subject, onFinishExam, onUpdateExam }: ExamSimulatorProps) {
+function buildMiniVariant(subject: SubjectId, progress: ProgressState): TaskItem[] {
+  const bank = TASKS_BY_SUBJECT[subject];
+  const count = subject === 'math' ? 8 : subject === 'physics' ? 10 : 10;
+  // Prioritize wrong attempts, then unsolved tasks in weakest topics
+  const wrong = bank.filter((t) => progress.attempts[t.id] && !progress.attempts[t.id].correct);
+  const unsolved = bank.filter((t) => !progress.attempts[t.id]);
+  const topicAccuracy = new Map<string, number>();
+  const topics = Array.from(new Set(bank.map((t) => t.topicId)));
+  for (const tid of topics) {
+    const list = bank.filter((t) => t.topicId === tid);
+    const ok = list.filter((t) => progress.attempts[t.id]?.correct).length;
+    topicAccuracy.set(tid, list.length ? ok / list.length : 0);
+  }
+  const sortWeak = (arr: TaskItem[]) =>
+    [...arr].sort((a, b) => (topicAccuracy.get(a.topicId) ?? 0) - (topicAccuracy.get(b.topicId) ?? 0) + (Math.random() - 0.5) * 0.2);
+
+  const picked: TaskItem[] = [];
+  const used = new Set<string>();
+  for (const item of [...sortWeak(wrong), ...sortWeak(unsolved), ...sortWeak(bank)]) {
+    if (picked.length >= count) break;
+    if (used.has(item.id)) continue;
+    // Avoid extended Part II inside short 15-min math mini-test unless user has almost nothing else
+    if (subject === 'math' && item.kind === 'extended' && bank.filter((x) => x.kind !== 'extended').length >= count) continue;
+    used.add(item.id);
+    picked.push(item);
+  }
+  return picked;
+}
+
+export function ExamSimulator({
+  subject,
+  progress,
+  autoStartMini = false,
+  onAutoMiniConsumed,
+  onFinishExam,
+  onUpdateExam,
+}: ExamSimulatorProps) {
   const cfg = SUBJECTS[subject];
+  const miniMin = subject === 'math' ? 15 : subject === 'physics' ? 12 : 10;
   const [phase, setPhase] = useState<ExamPhase>('intro');
+  const [examKind, setExamKind] = useState<ExamKind>('full');
   const [variant, setVariant] = useState<TaskItem[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [selfPart2, setSelfPart2] = useState<Record<string, number>>({});
@@ -29,8 +71,11 @@ export function ExamSimulator({ subject, onFinishExam, onUpdateExam }: ExamSimul
   const finishDialogRef = useRef<HTMLDialogElement>(null);
   const finishedRef = useRef(false);
 
+  const totalSec = (examKind === 'full' ? cfg.durationMin : miniMin) * 60;
+
   useEffect(() => {
     setPhase('intro');
+    setExamKind('full');
     setVariant([]);
     setAnswers({});
     setSelfPart2({});
@@ -40,6 +85,27 @@ export function ExamSimulator({ subject, onFinishExam, onUpdateExam }: ExamSimul
     setLastResult(null);
     finishedRef.current = false;
   }, [subject]);
+
+  const startExam = (kind: ExamKind = 'full') => {
+    const tasks = kind === 'full' ? buildExamVariant(subject) : buildMiniVariant(subject, progress);
+    setExamKind(kind);
+    setVariant(tasks);
+    setAnswers({});
+    setSelfPart2({});
+    setActiveIdx(0);
+    setTimeLeft((kind === 'full' ? cfg.durationMin : miniMin) * 60);
+    setPaused(false);
+    finishedRef.current = false;
+    setPhase('running');
+  };
+
+  useEffect(() => {
+    if (autoStartMini) {
+      startExam('mini');
+      onAutoMiniConsumed?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStartMini]);
 
   useEffect(() => {
     if (phase !== 'running' || paused) return;
@@ -55,24 +121,33 @@ export function ExamSimulator({ subject, onFinishExam, onUpdateExam }: ExamSimul
     return () => window.clearInterval(id);
   }, [phase, paused]);
 
-  const startExam = () => {
-    const tasks = buildExamVariant(subject);
-    setVariant(tasks);
-    setAnswers({});
-    setSelfPart2({});
-    setActiveIdx(0);
-    setTimeLeft(cfg.durationMin * 60);
-    setPaused(false);
-    finishedRef.current = false;
-    setPhase('running');
-  };
+  // ArrowLeft / ArrowRight navigation while running/reviewing
+  useEffect(() => {
+    if (phase === 'intro' || !variant.length) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      if (document.querySelector('dialog[open]')) return;
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setActiveIdx((i) => Math.min(variant.length - 1, i + 1));
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setActiveIdx((i) => Math.max(0, i - 1));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [phase, variant.length]);
 
   const computeScore = (p2Scores: Record<string, number>) => {
     let correctCount = 0;
     const missed: string[] = [];
     const results: { task: TaskItem; correct: boolean; userAnswer: string }[] = [];
 
-    if (subject === 'math') {
+    if (subject === 'math' && examKind === 'full') {
       let primary = 0;
       for (const t of variant) {
         const userAns = answers[t.id] ?? '';
@@ -98,7 +173,7 @@ export function ExamSimulator({ subject, onFinishExam, onUpdateExam }: ExamSimul
       return { score, correctCount, missed, results };
     }
 
-    if (subject === 'russian') {
+    if (subject === 'russian' && examKind === 'full') {
       for (const t of variant) {
         const userAns = answers[t.id] ?? '';
         const ok = checkTaskAnswer(t, userAns);
@@ -109,11 +184,10 @@ export function ExamSimulator({ subject, onFinishExam, onUpdateExam }: ExamSimul
       return { score: correctCount * 5, correctCount, missed, results };
     }
 
-    // Physics: scale 32 tasks -> 100 pts (approximate equal weight per difficulty)
     let raw = 0;
     let rawMax = 0;
     for (const t of variant) {
-      const w = t.diff === 'hard' ? 4 : t.diff === 'mid' ? 3 : 2;
+      const w = examKind === 'mini' ? 1 : t.diff === 'hard' ? 4 : t.diff === 'mid' ? 3 : 2;
       rawMax += w;
       const userAns = answers[t.id] ?? '';
       const ok = checkTaskAnswer(t, userAns);
@@ -135,10 +209,10 @@ export function ExamSimulator({ subject, onFinishExam, onUpdateExam }: ExamSimul
     finishDialogRef.current?.close();
     const { score, correctCount, missed, results } = computeScore(selfPart2);
     const rec: ExamRecord = {
-      id: `exam-${subject}-${Date.now()}`,
+      id: `${examKind}-${subject}-${Date.now()}`,
       subject,
       finishedAt: Date.now(),
-      durationSec: cfg.durationMin * 60 - timeLeft,
+      durationSec: Math.max(0, totalSec - timeLeft),
       score,
       maxScore: cfg.maxScore,
       passed: score >= cfg.minScore,
@@ -148,7 +222,9 @@ export function ExamSimulator({ subject, onFinishExam, onUpdateExam }: ExamSimul
     };
     setLastResult(rec);
     setPhase('review');
-    onFinishExam(rec, results);
+    // Only pollute official examHistory chart with full exams; mini-exams still record task attempts!
+    if (examKind === 'full') onFinishExam(rec, results);
+    else onFinishExam({ ...rec, id: `mini-ignore-${Date.now()}` }, results);
   };
 
   const updatePart2Score = (taskId: string, pts: number) => {
@@ -164,11 +240,10 @@ export function ExamSimulator({ subject, onFinishExam, onUpdateExam }: ExamSimul
         missedTaskIds: missed,
       };
       setLastResult(updated);
-      onUpdateExam?.(updated, results);
+      if (examKind === 'full') onUpdateExam?.(updated, results);
     }
   };
 
-  // Trigger auto-finish when timer reaches 0
   useEffect(() => {
     if (phase === 'running' && timeLeft === 0) {
       finishExamNow();
@@ -205,17 +280,30 @@ export function ExamSimulator({ subject, onFinishExam, onUpdateExam }: ExamSimul
             <li>• Калькулятор: <strong className="text-ink">{cfg.calculatorAllowed}</strong></li>
             <li>• Справочные формулы: <strong className="text-ink">{cfg.formulasProvided}</strong></li>
             <li>• Черновик: <strong className="text-ink">{cfg.draftRule}</strong></li>
+            {subject === 'math' && (
+              <li>• При онлайн-сдаче на отметке <strong>осталось 35 мин</strong> (200-я минута) появится напоминание загрузить сканы № 13–19.</li>
+            )}
           </ul>
         </div>
 
-        <button
-          type="button"
-          onClick={startExam}
-          className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-5 py-3 text-sm font-bold text-white hover:opacity-90"
-        >
-          <Play className="h-4 w-4" aria-hidden="true" />
-          Собрать случайный вариант и запустить таймер
-        </button>
+        <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => startExam('full')}
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-5 py-3 text-sm font-bold text-white hover:opacity-90"
+          >
+            <Play className="h-4 w-4" aria-hidden="true" />
+            Полный пробник ({cfg.durationMin} м)
+          </button>
+          <button
+            type="button"
+            onClick={() => startExam('mini')}
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-accent-border bg-accent-soft px-5 py-3 text-sm font-bold text-accent hover:opacity-90"
+          >
+            <Zap className="h-4 w-4" aria-hidden="true" />
+            Мини-пробник ({miniMin} м)
+          </button>
+        </div>
       </div>
     );
   }
@@ -223,70 +311,96 @@ export function ExamSimulator({ subject, onFinishExam, onUpdateExam }: ExamSimul
   const current = variant[activeIdx];
   const answeredCount = variant.filter((t) => (answers[t.id] ?? '').trim() !== '').length;
   const part2Tasks = variant.filter((t) => t.kind === 'extended');
+  const mathScanAlert = subject === 'math' && examKind === 'full' && phase === 'running' && timeLeft <= 35 * 60;
+  const timePct = totalSec > 0 ? Math.max(0, Math.min(100, (timeLeft / totalSec) * 100)) : 0;
 
   return (
     <div className="space-y-4">
-      {/* Top sticky-style exam bar */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface p-3.5">
-        <div>
-          <h1 id="main-heading" tabIndex={-1} className="text-base font-bold text-ink">
-            {phase === 'review' ? `Итоги пробника: ${cfg.shortName}` : `Экзамен: ${cfg.shortName}`}
-          </h1>
-          <div className="tnum text-xs text-muted">
-            Отвечено: {answeredCount} из {variant.length}
+      {/* Math online Part II upload reminder at 200th minute (<= 35 min left) */}
+      {mathScanAlert && (
+        <div
+          role="alert"
+          className="no-print flex items-start gap-2.5 rounded-xl border border-[var(--warn)] bg-[var(--warn-soft)] px-4 py-3 text-sm text-ink"
+        >
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--warn)]" aria-hidden="true" />
+          <div>
+            <strong>Осталось {formatDuration(timeLeft)} — время оформлять и загружать сканы Части 2 (№ 13–19)!</strong>{' '}
+            На дистанционном экзамене АмГУ загрузка фото/сканов выполняется внутри общих 235 минут.
           </div>
         </div>
+      )}
 
-        {phase === 'running' && (
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`tnum inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-sm font-semibold ${
-                timeLeft < 300
-                  ? 'border-[var(--bad)] bg-[var(--bad-soft)] text-[var(--bad)]'
-                  : 'border-line bg-canvas text-ink'
-              }`}
-            >
-              <Clock className="h-4 w-4" aria-hidden="true" />
-              {formatDuration(timeLeft)}
-            </span>
-            <button
-              type="button"
-              onClick={() => setPaused((p) => !p)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-xs font-semibold text-ink hover:bg-subtle"
-            >
-              {paused ? <Play className="h-3.5 w-3.5" aria-hidden="true" /> : <Pause className="h-3.5 w-3.5" aria-hidden="true" />}
-              {paused ? 'Продолжить' : 'Пауза'}
-            </button>
-            {subject === 'math' && (
+      {/* Top exam bar */}
+      <div className="no-print rounded-xl border border-line bg-surface p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 id="main-heading" tabIndex={-1} className="text-base font-bold text-ink">
+              {phase === 'review'
+                ? `Итоги ${examKind === 'mini' ? 'мини-пробника' : 'пробника'}: ${cfg.shortName}`
+                : `${examKind === 'mini' ? 'Мини-пробник' : 'Экзамен'}: ${cfg.shortName}`}
+            </h1>
+            <div className="tnum text-xs text-muted">
+              Отвечено: {answeredCount} из {variant.length} · клавиши ←/→, 1–4
+            </div>
+          </div>
+
+          {phase === 'running' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`tnum inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-sm font-semibold ${
+                  timeLeft < 300 || mathScanAlert
+                    ? 'border-[var(--bad)] bg-[var(--bad-soft)] text-[var(--bad)]'
+                    : 'border-line bg-canvas text-ink'
+                }`}
+              >
+                <Clock className="h-4 w-4" aria-hidden="true" />
+                {formatDuration(timeLeft)}
+              </span>
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() => setPaused((p) => !p)}
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-xs font-semibold text-ink hover:bg-subtle"
               >
-                <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-                Печать Ч. 2
+                {paused ? <Play className="h-3.5 w-3.5" aria-hidden="true" /> : <Pause className="h-3.5 w-3.5" aria-hidden="true" />}
+                {paused ? 'Продолжить' : 'Пауза'}
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => finishDialogRef.current?.showModal()}
-              className="h-9 rounded-lg bg-accent px-4 text-xs font-bold text-white hover:opacity-90"
-            >
-              Завершить и проверить
-            </button>
-          </div>
-        )}
+              {subject === 'math' && examKind === 'full' && (
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-xs font-semibold text-ink hover:bg-subtle"
+                >
+                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                  Печать Ч. 2
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => finishDialogRef.current?.showModal()}
+                className="h-9 rounded-lg bg-accent px-4 text-xs font-bold text-white hover:opacity-90"
+              >
+                Завершить и проверить
+              </button>
+            </div>
+          )}
 
-        {phase === 'review' && (
-          <div className="flex flex-wrap items-center gap-2">
+          {phase === 'review' && (
             <button
               type="button"
-              onClick={startExam}
+              onClick={() => startExam(examKind)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               Новый вариант
             </button>
+          )}
+        </div>
+        {phase === 'running' && (
+          <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-subtle">
+            <div
+              className={`h-full transition-all ${mathScanAlert ? 'bg-[var(--warn)]' : 'bg-accent'}`}
+              style={{ width: `${timePct}%` }}
+            />
           </div>
         )}
       </div>
@@ -309,7 +423,7 @@ export function ExamSimulator({ subject, onFinishExam, onUpdateExam }: ExamSimul
               )}
               <div>
                 <div className="tnum text-lg font-bold text-ink">
-                  Итоговый балл: {lastResult.score} / {lastResult.maxScore}{' '}
+                  {examKind === 'mini' ? 'Результат мини-пробника:' : 'Итоговый балл:'} {lastResult.score} / {lastResult.maxScore}{' '}
                   <span className="text-sm font-medium text-muted">
                     ({lastResult.passed ? 'порог пройден' : `ниже порога ${cfg.minScore}`})
                   </span>
@@ -321,7 +435,7 @@ export function ExamSimulator({ subject, onFinishExam, onUpdateExam }: ExamSimul
             </div>
           </div>
 
-          {subject === 'math' && part2Tasks.length > 0 && (
+          {subject === 'math' && examKind === 'full' && part2Tasks.length > 0 && (
             <div className="mt-3 rounded-lg border border-line bg-surface p-3 text-xs">
               <div className="mb-2 font-bold text-ink">
                 Самопроверка Части 2 (№ 13–19) — выстави баллы по разбору ниже, итоговый балл пересчитается автоматически:
@@ -395,6 +509,7 @@ export function ExamSimulator({ subject, onFinishExam, onUpdateExam }: ExamSimul
             reviewMode={phase === 'review'}
             examValue={answers[current.id] ?? ''}
             onExamChange={(val) => setAnswers((prev) => ({ ...prev, [current.id]: val }))}
+            enableHotkeys
           />
           <div className="mt-3 flex justify-between">
             <button
@@ -417,7 +532,7 @@ export function ExamSimulator({ subject, onFinishExam, onUpdateExam }: ExamSimul
         </div>
       )}
 
-      {/* Printable Part II sheet for Math (visible ONLY when printing!) */}
+      {/* Printable Part II sheet */}
       <div className="print-only">
         <h1 style={{ fontSize: '15pt', marginBottom: '4pt' }}>
           АмГУ 01.03.02 ПМИ — {cfg.name} (Часть 2 для решения на бумаге)
@@ -437,11 +552,11 @@ export function ExamSimulator({ subject, onFinishExam, onUpdateExam }: ExamSimul
         ))}
       </div>
 
-      {/* Finish confirmation native dialog */}
+      {/* Finish confirmation dialog */}
       <dialog ref={finishDialogRef} aria-labelledby="finish-dlg-title">
         <div className="p-5">
           <h1 id="finish-dlg-title" className="text-lg font-bold text-ink">
-            Завершить экзамен?
+            Завершить {examKind === 'mini' ? 'мини-пробник' : 'экзамен'}?
           </h1>
           <p className="mt-2 text-sm text-muted">
             Вы дали ответ на <strong className="tnum text-ink">{answeredCount}</strong> из{' '}

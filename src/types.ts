@@ -2,6 +2,7 @@ export type SubjectId = 'math' | 'physics' | 'russian';
 
 export type AppMode =
   | 'overview'
+  | 'today'
   | 'practice'
   | 'generator'
   | 'exam'
@@ -55,6 +56,10 @@ export interface TaskItem {
   unitHint?: string;
   /** True for Part II math tasks (13–19 style) */
   isPart2?: boolean;
+  /** Optional Russian trap tag for targeted filtering */
+  trapTag?: 'verno' | 'synt-vs-punct' | 'root-type' | 'ortho-pair' | 'forms';
+  /** Optional keyword/word saved into personal difficult dictionary on error */
+  wordKey?: string;
 }
 
 export interface TaskAttempt {
@@ -83,6 +88,11 @@ export interface ExamRecord {
   missedTaskIds: string[];
 }
 
+export interface DailyEntry {
+  tasks: number;
+  cards: number;
+}
+
 export interface ProgressState {
   version: number;
   attempts: Record<string, TaskAttempt>;
@@ -91,6 +101,10 @@ export interface ProgressState {
   flashcardStats: Record<string, { known: boolean; seen: number; updatedAt: number }>;
   targetTotalScore: number;
   notes: Record<string, string>;
+  dailyLog?: Record<string, DailyEntry>;
+  dailyGoal?: DailyEntry;
+  examDates?: Record<SubjectId, string>;
+  difficultWords?: string[];
 }
 
 export interface FlashcardItem {

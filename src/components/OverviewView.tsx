@@ -1,16 +1,19 @@
-import { AlertCircle, ArrowRight, BookOpen, Clock, Play, Shuffle, Target, Trophy } from 'lucide-react';
+import { AlertCircle, ArrowRight, BookOpen, CalendarClock, Clock, Flame, Play, Shuffle, Target, Trophy, Zap } from 'lucide-react';
 import { EXAM_META, SUBJECT_ORDER, SUBJECTS } from '../config/examConfig';
 import { SECTIONS_BY_SUBJECT, TASKS_BY_SUBJECT } from '../data';
+import { getStreakDays } from '../utils/storage';
 import type { AppMode, ProgressState, SubjectId } from '../types';
+import { ScoreChart } from './ScoreChart';
 
 interface OverviewViewProps {
   subject: SubjectId;
   progress: ProgressState;
   onSelectSubject: (s: SubjectId) => void;
   onNavigate: (mode: AppMode, topicFilter?: string) => void;
+  onStartMiniExam: (s: SubjectId) => void;
 }
 
-export function OverviewView({ subject, progress, onSelectSubject, onNavigate }: OverviewViewProps) {
+export function OverviewView({ subject, progress, onSelectSubject, onNavigate, onStartMiniExam }: OverviewViewProps) {
   const bestBySubject = (s: SubjectId) => {
     const runs = progress.examHistory.filter((r) => r.subject === s);
     return runs.length ? Math.max(...runs.map((r) => r.score)) : 0;
@@ -19,12 +22,12 @@ export function OverviewView({ subject, progress, onSelectSubject, onNavigate }:
   const sumBest = bestBySubject('math') + bestBySubject('physics') + bestBySubject('russian');
   const mistakesCount = Object.values(progress.attempts).filter((a) => !a.correct).length;
   const dueReviewCount = Object.values(progress.attempts).filter((a) => !a.correct || a.nextReviewAt <= Date.now()).length;
+  const streak = getStreakDays(progress);
 
   const currentTasks = TASKS_BY_SUBJECT[subject];
   const currentSolved = currentTasks.filter((t) => progress.attempts[t.id]?.correct).length;
   const currentSections = SECTIONS_BY_SUBJECT[subject];
 
-  // Find weakest topic with at least 1 task
   const topicStats = currentSections.map((sec) => {
     const list = currentTasks.filter((t) => t.topicId === sec.id);
     const ok = list.filter((t) => progress.attempts[t.id]?.correct).length;
@@ -48,13 +51,26 @@ export function OverviewView({ subject, progress, onSelectSubject, onNavigate }:
             {EXAM_META.seatsSpecialQuota} ОК + {EXAM_META.seatsSeparateQuota} ОТК ({EXAM_META.seatsBudgetTotal} мест).
           </p>
         </div>
-        <div className="flex items-center gap-3 rounded-lg border border-line bg-surface px-3.5 py-2">
-          <Target className="h-5 w-5 text-accent" aria-hidden="true" />
-          <div>
-            <div className="tnum text-sm font-bold text-ink">
-              {sumBest} / {progress.targetTotalScore} б.
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('today')}
+            className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-left hover:bg-subtle"
+          >
+            <Flame className={`h-5 w-5 ${streak > 0 ? 'text-[var(--warn)]' : 'text-muted'}`} aria-hidden="true" />
+            <div>
+              <div className="tnum text-sm font-bold text-ink">{streak} дн.</div>
+              <div className="text-xs text-muted">Серия</div>
             </div>
-            <div className="text-xs text-muted">Лучшая сумма пробников</div>
+          </button>
+          <div className="flex items-center gap-2.5 rounded-lg border border-line bg-surface px-3.5 py-2">
+            <Target className="h-5 w-5 text-accent" aria-hidden="true" />
+            <div>
+              <div className="tnum text-sm font-bold text-ink">
+                {sumBest} / {progress.targetTotalScore} б.
+              </div>
+              <div className="text-xs text-muted">Лучшая сумма пробников</div>
+            </div>
           </div>
         </div>
       </div>
@@ -111,52 +127,63 @@ export function OverviewView({ subject, progress, onSelectSubject, onNavigate }:
 
       {/* Main 2-column workspace */}
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-        {/* Topic breakdown */}
-        <section className="min-w-0 rounded-xl border border-line bg-surface p-4 sm:p-5">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-bold text-ink">Темы: {cfg.shortName}</h2>
-              <p className="text-xs text-muted">
-                {currentSolved} из {currentTasks.length} решено верно · нажми на тему, чтобы открыть её в тренажёре
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('practice')}
-              className="text-xs font-semibold text-accent hover:underline"
-            >
-              Все задачи ({currentTasks.length})
-            </button>
-          </div>
-
-          <div className="space-y-2.5">
-            {topicStats.map(({ sec, total, ok, wrong, pct }) => (
+        <div className="min-w-0 space-y-5">
+          {/* Topic breakdown */}
+          <section className="min-w-0 rounded-xl border border-line bg-surface p-4 sm:p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-ink">Темы: {cfg.shortName}</h2>
+                <p className="text-xs text-muted">
+                  {currentSolved} из {currentTasks.length} решено верно · нажми на тему, чтобы открыть её в тренажёре
+                </p>
+              </div>
               <button
-                key={sec.id}
                 type="button"
-                onClick={() => onNavigate('practice', sec.id)}
-                className="flex w-full items-center gap-3 rounded-lg border border-line bg-canvas px-3 py-2.5 text-left transition-colors hover:border-accent hover:bg-accent-soft"
+                onClick={() => onNavigate('practice')}
+                className="text-xs font-semibold text-accent hover:underline"
               >
-                <span className="w-10 shrink-0 rounded bg-surface px-1.5 py-0.5 text-center text-xs font-bold text-accent ring-1 ring-accent-border">
-                  {sec.tag}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-semibold text-ink">{sec.short}</span>
-                    <span className="tnum shrink-0 text-xs font-semibold text-muted">
-                      {ok}/{total}
-                      {wrong > 0 ? <span className="ml-1.5 text-[var(--bad)]">({wrong} ош.)</span> : null}
-                    </span>
-                  </div>
-                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface">
-                    <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
-                  </div>
-                </div>
-                <ArrowRight className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+                Все задачи ({currentTasks.length})
               </button>
-            ))}
-          </div>
-        </section>
+            </div>
+
+            <div className="space-y-2.5">
+              {topicStats.map(({ sec, total, ok, wrong, pct }) => (
+                <button
+                  key={sec.id}
+                  type="button"
+                  onClick={() => onNavigate('practice', sec.id)}
+                  className="flex w-full items-center gap-3 rounded-lg border border-line bg-canvas px-3 py-2.5 text-left transition-colors hover:border-accent hover:bg-accent-soft"
+                >
+                  <span className="w-10 shrink-0 rounded bg-surface px-1.5 py-0.5 text-center text-xs font-bold text-accent ring-1 ring-accent-border">
+                    {sec.tag}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-semibold text-ink">{sec.short}</span>
+                      <span className="tnum shrink-0 text-xs font-semibold text-muted">
+                        {ok}/{total}
+                        {wrong > 0 ? <span className="ml-1.5 text-[var(--bad)]">({wrong} ош.)</span> : null}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface">
+                      <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                  <ArrowRight className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {/* Exam progress chart */}
+          <section className="rounded-xl border border-line bg-surface p-4 sm:p-5">
+            <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-ink">
+              <Trophy className="h-4 w-4 text-accent" aria-hidden="true" />
+              Динамика баллов по пробникам
+            </h2>
+            <ScoreChart history={progress.examHistory} targetTotalScore={progress.targetTotalScore} />
+          </section>
+        </div>
 
         {/* Action sidebar */}
         <aside className="min-w-0 space-y-4">
@@ -173,6 +200,30 @@ export function OverviewView({ subject, progress, onSelectSubject, onNavigate }:
                   Пробник: {cfg.shortName}
                 </span>
                 <span className="tnum shrink-0 whitespace-nowrap text-xs opacity-90">{cfg.durationMin} мин</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onStartMiniExam(subject)}
+                className="flex w-full items-center justify-between gap-2 rounded-lg border border-accent-border bg-accent-soft px-4 py-2 text-sm font-semibold text-accent hover:opacity-90"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Zap className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  Мини-пробник (слабые)
+                </span>
+                <span className="tnum whitespace-nowrap text-xs">{subject === 'math' ? '15 м' : subject === 'physics' ? '12 м' : '10 м'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('today')}
+                className="flex w-full items-center justify-between rounded-lg border border-line bg-surface px-4 py-2 text-sm font-semibold text-ink hover:bg-subtle"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <CalendarClock className="h-4 w-4 text-accent" aria-hidden="true" />
+                  План на сегодня
+                </span>
+                <span className="tnum rounded bg-subtle px-2 py-0.5 text-xs font-bold text-ink">
+                  {dueReviewCount}
+                </span>
               </button>
               <button
                 type="button"
@@ -210,11 +261,6 @@ export function OverviewView({ subject, progress, onSelectSubject, onNavigate }:
                 <span className="text-xs text-muted">5 мин</span>
               </button>
             </div>
-            {dueReviewCount > 0 && (
-              <p className="mt-3 rounded-lg bg-subtle px-3 py-2 text-xs text-muted">
-                К повторению по расписанию сейчас: <strong className="tnum text-ink">{dueReviewCount}</strong> задач.
-              </p>
-            )}
           </div>
 
           <div className="rounded-xl border border-line bg-surface p-4">
@@ -250,9 +296,7 @@ export function OverviewView({ subject, progress, onSelectSubject, onNavigate }:
                     <span className="tnum text-muted">
                       {new Date(r.finishedAt).toLocaleDateString('ru-RU')}
                     </span>
-                    <span
-                      className={`tnum font-bold ${r.passed ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}
-                    >
+                    <span className={`tnum font-bold ${r.passed ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>
                       {r.score} б.
                     </span>
                   </li>

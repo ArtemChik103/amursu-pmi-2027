@@ -4,6 +4,7 @@ import russianBase from './russian_base.json';
 import { MATH_EXTRA_TASKS } from './mathExtra';
 import { PHYSICS_EXTRA_TASKS } from './physicsExtra';
 import { RUSSIAN_EXTRA_TASKS } from './russianExtra';
+import { RUSSIAN_EXTRA_2_TASKS } from './russianExtra2';
 import type { SubjectId, TaskItem, TopicSection } from '../types';
 
 export const SECTIONS_BY_SUBJECT: Record<SubjectId, TopicSection[]> = {
@@ -15,7 +16,7 @@ export const SECTIONS_BY_SUBJECT: Record<SubjectId, TopicSection[]> = {
 export const TASKS_BY_SUBJECT: Record<SubjectId, TaskItem[]> = {
   math: [...(mathBase.tasks as TaskItem[]), ...MATH_EXTRA_TASKS],
   physics: [...(physicsBase.tasks as TaskItem[]), ...PHYSICS_EXTRA_TASKS],
-  russian: [...(russianBase.tasks as TaskItem[]), ...RUSSIAN_EXTRA_TASKS],
+  russian: [...(russianBase.tasks as TaskItem[]), ...RUSSIAN_EXTRA_TASKS, ...RUSSIAN_EXTRA_2_TASKS],
 };
 
 export const ALL_TASKS: TaskItem[] = [

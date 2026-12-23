@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Filter, RotateCcw } from 'lucide-react';
 import { SECTIONS_BY_SUBJECT, TASKS_BY_SUBJECT } from '../data';
 import { SUBJECTS } from '../config/examConfig';
-import type { ProgressState, SubjectId } from '../types';
+import type { ProgressState, SubjectId, TaskItem } from '../types';
 import { TaskCard } from './TaskCard';
 
 interface PracticeViewProps {
@@ -11,7 +11,22 @@ interface PracticeViewProps {
   progress: ProgressState;
   onRecord: (taskId: string, topicId: string, correct: boolean, userAnswer: string) => void;
   onToggleBookmark: (taskId: string) => void;
+  onSetNote: (taskId: string, note: string) => void;
   onlyMistakes?: boolean;
+}
+
+type TrapFilter = 'all' | 'verno' | 'synt-vs-punct' | 'root-type' | 'ortho-pair' | 'forms';
+
+function matchesRussianTrap(task: TaskItem, trap: TrapFilter): boolean {
+  if (trap === 'all') return true;
+  if (task.trapTag === trap) return true;
+  const txt = task.text.toLowerCase();
+  if (trap === 'verno') return /верно|неверно|правильн|неправильн|ошибк/.test(txt);
+  if (trap === 'synt-vs-punct') return /построени|запят|тире|двоеточи|пунктуац|ссп|спп|бсп|оборот/.test(txt);
+  if (trap === 'root-type') return /череду|проверя|словарн|корн/.test(txt);
+  if (trap === 'ortho-pair') return /нн|при-|пре-|не |ни |слитно|раздельно|дефис|ь|ъ/.test(txt);
+  if (trap === 'forms') return /род|падеж|числит|склонен|спряжен|вид|наклонен/.test(txt);
+  return true;
 }
 
 export function PracticeView({
@@ -20,14 +35,16 @@ export function PracticeView({
   progress,
   onRecord,
   onToggleBookmark,
+  onSetNote,
   onlyMistakes = false,
 }: PracticeViewProps) {
   const [topic, setTopic] = useState(initialTopic);
   const [diff, setDiff] = useState<'all' | 'base' | 'mid' | 'hard'>('all');
   const [source, setSource] = useState<'all' | 'pdf' | 'video' | 'bank'>('all');
-  const [status, setStatus] = useState<'all' | 'unsolved' | 'wrong' | 'bookmarked' | 'solved'>(
+  const [status, setStatus] = useState<'all' | 'unsolved' | 'wrong' | 'bookmarked' | 'noted' | 'solved'>(
     onlyMistakes ? 'wrong' : 'all'
   );
+  const [trapFilter, setTrapFilter] = useState<TrapFilter>('all');
   const [shuffleOpts, setShuffleOpts] = useState(false);
   const [hideHints, setHideHints] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -40,22 +57,46 @@ export function PracticeView({
       if (topic !== 'all' && t.topicId !== topic) return false;
       if (diff !== 'all' && t.diff !== diff) return false;
       if (source !== 'all' && t.source !== source) return false;
+      if (subject === 'russian' && !matchesRussianTrap(t, trapFilter)) return false;
       const att = progress.attempts[t.id];
       if (status === 'unsolved' && att) return false;
       if (status === 'solved' && !att?.correct) return false;
       if (status === 'wrong' && (!att || att.correct)) return false;
       if (status === 'bookmarked' && !progress.bookmarks.includes(t.id)) return false;
+      if (status === 'noted' && !(progress.notes[t.id] ?? '').trim()) return false;
       return true;
     });
-  }, [allTasks, topic, diff, source, status, progress.attempts, progress.bookmarks]);
+  }, [allTasks, topic, diff, source, status, trapFilter, subject, progress.attempts, progress.bookmarks, progress.notes]);
 
   const safeIdx = filtered.length ? Math.min(activeIdx, filtered.length - 1) : 0;
   const currentTask = filtered[safeIdx];
+
+  // ArrowLeft / ArrowRight navigation
+  useEffect(() => {
+    if (!filtered.length) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      if (document.querySelector('dialog[open]')) return;
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setActiveIdx((i) => Math.min(filtered.length - 1, i + 1));
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setActiveIdx((i) => Math.max(0, i - 1));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [filtered.length]);
 
   const resetFilters = () => {
     setTopic('all');
     setDiff('all');
     setSource('all');
+    setTrapFilter('all');
     setStatus(onlyMistakes ? 'wrong' : 'all');
     setActiveIdx(0);
   };
@@ -69,6 +110,12 @@ export function PracticeView({
           </h1>
           <p className="text-xs text-muted">
             Найдено задач: <strong className="tnum text-ink">{filtered.length}</strong> из {allTasks.length}
+            <span className="ml-2 hidden text-muted/80 sm:inline">
+              · клавиши: <kbd className="rounded border border-line bg-subtle px-1 font-mono text-[10px]">←/→</kbd>{' '}
+              <kbd className="rounded border border-line bg-subtle px-1 font-mono text-[10px]">1–4</kbd>{' '}
+              <kbd className="rounded border border-line bg-subtle px-1 font-mono text-[10px]">H</kbd> подсказка{' '}
+              <kbd className="rounded border border-line bg-subtle px-1 font-mono text-[10px]">S</kbd> разбор
+            </span>
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -134,6 +181,7 @@ export function PracticeView({
             <option value="unsolved">Только нерешённые</option>
             <option value="wrong">Только ошибки</option>
             <option value="bookmarked">В закладках</option>
+            <option value="noted">С заметкой</option>
             <option value="solved">Решённые верно</option>
           </select>
         </div>
@@ -190,6 +238,37 @@ export function PracticeView({
         </div>
       </div>
 
+      {/* Trap-type quick pills for Russian */}
+      {subject === 'russian' && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-semibold text-muted">Ловушки:</span>
+          {[
+            { id: 'all', label: 'Все' },
+            { id: 'verno', label: 'Верно / неверно' },
+            { id: 'synt-vs-punct', label: 'Построение / запятые' },
+            { id: 'root-type', label: 'Корни (провер./черед.)' },
+            { id: 'ortho-pair', label: 'Н/НН, НЕ/НИ, ПРИ/ПРЕ' },
+            { id: 'forms', label: 'Род, падеж, формы' },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setTrapFilter(item.id as TrapFilter);
+                setActiveIdx(0);
+              }}
+              className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                trapFilter === item.id
+                  ? 'border-accent bg-accent text-white'
+                  : 'border-line bg-surface text-ink hover:bg-subtle'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Empty state */}
       {!currentTask ? (
         <div className="rounded-xl border border-dashed border-line bg-surface p-8 text-center">
@@ -206,13 +285,7 @@ export function PracticeView({
           </p>
           <button
             type="button"
-            onClick={() => {
-              setStatus('all');
-              setTopic('all');
-              setDiff('all');
-              setSource('all');
-              setActiveIdx(0);
-            }}
+            onClick={resetFilters}
             className="mt-4 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white"
           >
             Показать все задачи
@@ -249,10 +322,13 @@ export function PracticeView({
             task={currentTask}
             attempt={progress.attempts[currentTask.id]}
             bookmarked={progress.bookmarks.includes(currentTask.id)}
+            note={progress.notes[currentTask.id] ?? ''}
+            onNoteChange={(n) => onSetNote(currentTask.id, n)}
             onToggleBookmark={onToggleBookmark}
             onResult={(ok, ans) => onRecord(currentTask.id, currentTask.topicId, ok, ans)}
             shuffleOptions={shuffleOpts}
             hideHints={hideHints}
+            enableHotkeys
           />
 
           {/* Quick jump matrix */}
@@ -262,13 +338,15 @@ export function PracticeView({
               {filtered.map((t, i) => {
                 const att = progress.attempts[t.id];
                 const isCur = i === safeIdx;
+                const hasNote = Boolean((progress.notes[t.id] ?? '').trim());
                 return (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => setActiveIdx(i)}
                     aria-current={isCur ? 'true' : undefined}
-                    className={`tnum h-8 min-w-[34px] rounded-md border px-2 text-xs font-semibold transition-colors ${
+                    title={hasNote ? 'Есть личная заметка' : undefined}
+                    className={`tnum relative h-8 min-w-[34px] rounded-md border px-2 text-xs font-semibold transition-colors ${
                       isCur
                         ? 'border-accent bg-accent text-white'
                         : att?.correct
@@ -279,6 +357,12 @@ export function PracticeView({
                     }`}
                   >
                     {t.num}
+                    {hasNote && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-[var(--warn)]"
+                      />
+                    )}
                   </button>
                 );
               })}
